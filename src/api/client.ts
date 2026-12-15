@@ -20,30 +20,53 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
 }
 
 /**
- * Short-lived memory cache for analytics of finished time windows. The API can take
- * 20 s per call, and figures for a past day no longer change while someone is browsing.
+ * Short-lived cache for analytics. The API can take 20 s or more per call, and figures for a
+ * past day no longer change while someone is browsing. It is mirrored to sessionStorage so a
+ * page refresh does not start over, and is cleared on logout.
  */
+const CACHE_KEY = 'cms.cache'
 const CACHE_TTL_MS = 10 * 60_000
-const CACHE_MAX = 200
-const cache = new Map<string, { at: number; data: unknown }>()
+const CACHE_MAX = 100
+type Entry = { at: number; data: unknown }
+const cache = new Map<string, Entry>(readStoredCache())
+
+function readStoredCache(): [string, Entry][] {
+  try {
+    const rows = JSON.parse(sessionStorage.getItem(CACHE_KEY) ?? '[]') as [string, Entry][]
+    return rows.filter(([, e]) => Date.now() - e.at < CACHE_TTL_MS)
+  } catch {
+    return []
+  }
+}
 
 export function clearCache() {
   cache.clear()
+  sessionStorage.removeItem(CACHE_KEY)
 }
 
-export async function cachedPost<T>(path: string, body: { toUtc: number }, signal?: AbortSignal): Promise<T> {
-  // A window that ends "now" is still growing, so always fetch it.
-  const finished = body.toUtc < Date.now() - 60_000
-  const key = `${path} ${JSON.stringify(body)}`
+export async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data as T
-
-  const data = await request<T>(path, { method: 'POST', body, signal })
-  if (finished && !signal?.aborted) {
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data as T
+  const data = await load()
+  // An aborted call may belong to a session that has just ended, so never store it.
+  if (!signal?.aborted) {
+    cache.delete(key)
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!)
     cache.set(key, { at: Date.now(), data })
+    try {
+      sessionStorage.setItem(CACHE_KEY, JSON.stringify([...cache]))
+    } catch {
+      // Storage full or unavailable: the in-memory copy still works.
+    }
   }
   return data
+}
+
+export function cachedPost<T>(path: string, body: { toUtc: number }, signal?: AbortSignal): Promise<T> {
+  const load = () => request<T>(path, { method: 'POST', body, signal })
+  // A window that ends "now" is still growing, so always fetch it.
+  if (body.toUtc >= Date.now() - 60_000) return load()
+  return cached(`${path} ${JSON.stringify(body)}`, CACHE_TTL_MS, load, signal)
 }
 
 interface RequestOptions {

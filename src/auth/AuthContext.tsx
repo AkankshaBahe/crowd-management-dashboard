@@ -53,6 +53,7 @@ function loadSession(): Session | null {
     const s = JSON.parse(raw) as Session
     if (s.expiresAt && s.expiresAt <= Date.now()) {
       sessionStorage.removeItem(STORAGE_KEY)
+      clearCache()
       return null
     }
     return s

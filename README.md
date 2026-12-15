@@ -79,7 +79,7 @@ src/
 - **Neutral vs directional deltas.** Higher footfall is shown green and lower footfall red. Occupancy and dwell changes are shown neutral, because more people or longer stays are not inherently good or bad.
 - **No polling.** REST loads on demand (site/date change or Refresh). Live changes come only from the socket, as the brief requires.
 - **Abortable requests.** Changing site or date cancels in-flight requests so stale responses never overwrite fresh ones. The staging API can take several seconds, so every card shows its own skeleton and fills in independently.
-- **Caching.** Analytics for finished time windows are kept in memory for 10 minutes (cleared on logout), so revisiting a page, site or date is instant. Windows that end "now" are always refetched.
+- **Caching.** Analytics for finished time windows are cached for 10 minutes in the tab's session (cleared on logout), so revisiting or refreshing a page, site or date is instant. Windows that end "now" are always refetched. For today, one quick lookup checks for activity first and skips the heavier requests if there is none.
 - **Design.** The UI follows the Figma prototype supplied with the brief: teal mesh sidebar, grouped KPI cards with trend lines, occupancy chart with a LIVE marker, demographics donut and analysis chart, alerts drawer, and a centred pager.
 
 ## Deployment

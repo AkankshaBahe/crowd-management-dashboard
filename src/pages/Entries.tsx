@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/endpoints'
 import { Icon } from '../components/Icon'
+import { LatestDataHint } from '../components/LatestDataHint'
 import { PageHeader } from '../components/Layout'
 import { useDashboard } from '../live/DashboardContext'
 import { dayWindows, formatDate, parseLocal } from '../lib/time'
 import { useAsync } from '../lib/useAsync'
+import { useLatestActivity } from '../lib/useLatestActivity'
 
 const PAGE_SIZES = [10, 25, 50, 100]
 
@@ -33,7 +35,7 @@ function hhmm(min: number | null) {
 }
 
 export function Entries() {
-  const { site, date } = useDashboard()
+  const { site, date, setDate } = useDashboard()
   const siteId = site?.siteId ?? ''
   const tz = site?.timezone ?? 'UTC'
   const [pageSize, setPageSize] = useState(10)
@@ -44,12 +46,21 @@ export function Entries() {
     setPage(1)
   }, [siteId, date, pageSize])
 
+  const [emptyDay, setEmptyDay] = useState(false)
+  const activity = useLatestActivity({ siteId, tz, date, isToday: win.isToday, emptyDay })
+  const { todayEmpty, waiting } = activity
+
   const res = useAsync(
     (signal) => api.entryExit({ siteId, ...win.current, pageSize, pageNumber: page }, signal),
     [siteId, win, pageSize, page],
-    !!siteId,
+    !waiting && !todayEmpty,
   )
+  const loading = waiting || res.loading
   const data = res.data
+  const noRecords = todayEmpty || (!loading && !res.error && data?.totalRecords === 0)
+  useEffect(() => {
+    setEmptyDay(noRecords)
+  }, [noRecords])
   const totalPages = Math.max(data?.totalPages ?? 1, 1)
   const total = data?.totalRecords ?? 0
   const start = total ? (page - 1) * pageSize + 1 : 0
@@ -58,6 +69,8 @@ export function Entries() {
   return (
     <div className="page">
       <PageHeader title="Crowd Entries" />
+
+      {noRecords && <LatestDataHint date={date} target={activity.latestDate} loading={activity.loading} onJump={setDate} />}
 
       <section className="card table-card">
         <div className="table-scroll">
@@ -72,8 +85,8 @@ export function Entries() {
                 <th>Dwell Time</th>
               </tr>
             </thead>
-            <tbody aria-busy={res.loading}>
-              {res.loading &&
+            <tbody aria-busy={loading}>
+              {loading &&
                 Array.from({ length: Math.min(pageSize, 10) }, (_, i) => (
                   <tr key={i}>
                     {Array.from({ length: 6 }, (__, j) => (
@@ -83,7 +96,7 @@ export function Entries() {
                     ))}
                   </tr>
                 ))}
-              {!res.loading && res.error && (
+              {!loading && res.error && (
                 <tr>
                   <td colSpan={6} className="state-cell">
                     <p>{res.error}</p>
@@ -93,14 +106,14 @@ export function Entries() {
                   </td>
                 </tr>
               )}
-              {!res.loading && !res.error && data?.records.length === 0 && (
+              {noRecords && (
                 <tr>
                   <td colSpan={6} className="state-cell">
                     No entries recorded for {formatDate(date)}. Pick another date with the calendar above.
                   </td>
                 </tr>
               )}
-              {!res.loading &&
+              {!loading &&
                 !res.error &&
                 data?.records.map((r) => (
                   <tr key={`${r.personId}-${r.entryUtc}`}>
@@ -130,9 +143,9 @@ export function Entries() {
 
       <footer className="pager">
         <span className="pager-info">
-          {total ? `${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()}` : res.loading ? 'Loading…' : '0 records'}
+          {total ? `${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()}` : loading ? 'Loading…' : '0 records'}
         </span>
-        <Pagination page={page} totalPages={totalPages} onChange={setPage} disabled={res.loading} />
+        <Pagination page={page} totalPages={totalPages} onChange={setPage} disabled={loading} />
         <label className="pager-size">
           Rows
           <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))}>

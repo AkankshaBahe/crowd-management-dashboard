@@ -16,12 +16,14 @@ import { api } from '../api/endpoints'
 import type { DemographicsBucket, OccupancyBucket } from '../api/types'
 import { ChartCard, LegendItem } from '../components/ChartCard'
 import { Icon } from '../components/Icon'
+import { LatestDataHint } from '../components/LatestDataHint'
 import { PageHeader } from '../components/Layout'
 import { Kpi, pctChange } from '../components/StatCard'
 import { useDashboard } from '../live/DashboardContext'
 import { useLive } from '../live/LiveContext'
-import { dateIn, dayWindows, formatDate, parseLocal } from '../lib/time'
+import { dayWindows, parseLocal } from '../lib/time'
 import { useAsync } from '../lib/useAsync'
+import { useLatestActivity } from '../lib/useLatestActivity'
 
 const C = {
   occupancy: '#4f9a92',
@@ -59,23 +61,9 @@ export function Overview() {
   const deps = [siteId, win]
   const ready = !!siteId
 
-  // The API slows down sharply under parallel requests. For today, first ask (alone) when the
-  // site was last active: if today is empty, the seven heavier requests are skipped entirely.
   const [emptyDay, setEmptyDay] = useState(false)
-  const latest = useAsync(
-    async (signal) => {
-      const toUtc = Date.now()
-      const res = await api.entryExit({ siteId, fromUtc: toUtc - 120 * 86_400_000, toUtc, pageSize: 1, pageNumber: 1 }, signal)
-      const r = res.records[0]
-      return { siteId, date: r ? dateIn(tz, r.entryUtc) : null }
-    },
-    [siteId, tz],
-    ready && (win.isToday || emptyDay),
-  )
-  const lookupDone = latest.data?.siteId === siteId || (!latest.loading && !!latest.error)
-  const latestDate = latest.data?.siteId === siteId ? latest.data.date : null
-  const todayEmpty = win.isToday && latest.data?.siteId === siteId && (!latestDate || latestDate < date)
-  const waiting = !ready || (win.isToday && !lookupDone)
+  const activity = useLatestActivity({ siteId, tz, date, isToday: win.isToday, emptyDay })
+  const { todayEmpty, waiting } = activity
   const load = !waiting && !todayEmpty
 
   const footfall = useAsync((s) => api.footfall(q, s), deps, load)
@@ -128,7 +116,7 @@ export function Overview() {
     <div className="page">
       <PageHeader title="Overview" />
 
-      {ready && noActivity && <LatestDataHint date={date} target={latestDate} loading={latest.loading} onJump={setDate} />}
+      {ready && noActivity && <LatestDataHint date={date} target={activity.latestDate} loading={activity.loading} onJump={setDate} />}
 
       <h2 className="section-title">Occupancy</h2>
       <div className="kpi-row">
@@ -307,24 +295,5 @@ function DemographicsChart({ data }: { data: DemographicsBucket[] }) {
         <Area type="monotone" dataKey="female" name="Female" stroke={C.female} strokeWidth={2} fill="none" activeDot={{ r: 5, strokeWidth: 2, stroke: '#fff' }} isAnimationActive={false} />
       </AreaChart>
     </ResponsiveContainer>
-  )
-}
-
-/** Shown when the selected day is empty; offers the most recent day that has activity. */
-function LatestDataHint({ date, target, loading, onJump }: { date: string; target: string | null; loading: boolean; onJump: (d: string) => void }) {
-  return (
-    <div className="banner banner-info" role="status">
-      <Icon name="alert" size={16} />
-      <span>
-        No visitor activity recorded on {formatDate(date)}.
-        {loading && ' Looking for the most recent day with data…'}
-        {target && target !== date && ` Most recent activity: ${formatDate(target)}.`}
-      </span>
-      {target && target !== date && (
-        <button className="btn btn-primary small" onClick={() => onJump(target)}>
-          View {formatDate(target)}
-        </button>
-      )}
-    </div>
   )
 }
